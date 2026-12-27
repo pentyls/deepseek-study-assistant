@@ -1,4 +1,4 @@
-"""DeepSeek Vision API client with SSE streaming and Thinking Mode support.
+"""DeepSeek Vision + Web Search API client with SSE streaming and Thinking Mode.
 
 Implements the official OpenAI-compatible DeepSeek `/chat/completions` and
 `/models` endpoints using Python's standard library (`urllib` + `ssl`), with
@@ -26,12 +26,23 @@ RETRYABLE_STATUS_CODES = {408, 429, 500, 502, 503, 504}
 
 @dataclass(frozen=True)
 class TokenUsage:
-    """Token consumption summary returned by DeepSeek API."""
+    """Token and server-side web tool usage summary returned by DeepSeek API."""
 
     prompt_tokens: int = 0
     completion_tokens: int = 0
     total_tokens: int = 0
     reasoning_tokens: int = 0
+    web_searches: int = 0
+    image_searches: int = 0
+
+
+@dataclass(frozen=True)
+class Citation:
+    """Web citation returned by DeepSeek Web Tools."""
+
+    url: str
+    title: str = ""
+    site_name: str = ""
 
 
 @dataclass(frozen=True)
@@ -40,21 +51,10 @@ class StreamChunk:
 
     reasoning_delta: str = ""
     content_delta: str = ""
+    status_hint: str = ""
+    citations: tuple[Citation, ...] = field(default_factory=tuple)
     finish_reason: Optional[str] = None
     usage: Optional[TokenUsage] = None
-
-
-@dataclass
-class SolveResult:
-    """Complete result accumulated from a single vision solve request."""
-
-    reasoning: str = ""
-    content: str = ""
-    usage: Optional[TokenUsage] = None
-    elapsed_seconds: float = 0.0
-    model: str = ""
-    image_info: Optional[EncodedImage] = None
-    cancelled: bool = False
 
 
 class DeepSeekAPIError(RuntimeError):
@@ -89,7 +89,7 @@ def _format_http_error(status_code: int, raw_body: str) -> str:
         detail = raw_body.strip()[:240]
 
     hints = {
-        400: "请求参数错误（若提示不支持图片，请确认模型设置为 deepseek-flash）",
+        400: "请求参数错误（若提示不支持图片或联网，请确认模型为 deepseek-flash）",
         401: "API Key 无效或已过期，请在设置中检查 DEEPSEEK_API_KEY",
         402: "DeepSeek 账户余额不足，请前往 platform.deepseek.com 充值",
         404: "接口地址不存在，请检查 Base URL（默认 https://api.deepseek.com）",
@@ -111,16 +111,111 @@ def _parse_usage(raw_usage: Any) -> Optional[TokenUsage]:
     reasoning_tokens = 0
     if isinstance(details, dict):
         reasoning_tokens = int(details.get("reasoning_tokens") or 0)
+
+    web_tool = raw_usage.get("server_tool_use") or {}
+    web_searches = 0
+    image_searches = 0
+    if isinstance(web_tool, dict):
+        web_searches = int(web_tool.get("tool_search") or web_tool.get("web_search_requests") or 0)
+        image_searches = int(web_tool.get("tool_image_search") or 0)
+
     return TokenUsage(
         prompt_tokens=int(raw_usage.get("prompt_tokens") or 0),
         completion_tokens=int(raw_usage.get("completion_tokens") or 0),
         total_tokens=int(raw_usage.get("total_tokens") or 0),
         reasoning_tokens=reasoning_tokens,
+        web_searches=web_searches,
+        image_searches=image_searches,
     )
 
 
+def _format_tool_event_hint(event: Any) -> str:
+    """Convert DeepSeek `server_tool_event` into a concise live status message."""
+    if not isinstance(event, dict):
+        return ""
+    etype = event.get("type")
+    call = event.get("call")
+    if not isinstance(call, dict):
+        return ""
+    kind = str(call.get("kind") or "")
+    action = call.get("action") or {}
+    if not isinstance(action, dict):
+        action = {}
+
+    if etype == "call_started":
+        if kind in ("image_search", "deep_image_search"):
+            return "正在以图搜图..."
+        action_type = str(action.get("type") or "")
+        if action_type == "search":
+            queries = action.get("queries") or []
+            if isinstance(queries, list) and queries:
+                q_preview = str(queries[0])[:24]
+                return f"正在联网搜索：{q_preview}"
+            return "正在联网搜索..."
+        if action_type in ("open_page", "read_link"):
+            return "正在阅读参考网页..."
+        if action_type == "find_in_page":
+            return "正在检索网页内容..."
+    elif etype == "call_completed":
+        sources = call.get("sources")
+        if isinstance(sources, list) and sources:
+            return f"已检索到 {len(sources)} 条参考资料"
+    return ""
+
+
+def _extract_citations(
+    annotations: Any,
+    server_tool_calls: Any,
+) -> tuple[Citation, ...]:
+    """Extract deduplicated citations from Chat Completions annotations / tool sources."""
+    source_meta: dict[str, tuple[str, str]] = {}
+    if isinstance(server_tool_calls, list):
+        for step in server_tool_calls:
+            if not isinstance(step, dict):
+                continue
+            for call in step.get("calls") or []:
+                if not isinstance(call, dict):
+                    continue
+                for src in call.get("sources") or []:
+                    if isinstance(src, dict) and src.get("url"):
+                        url = str(src["url"])
+                        source_meta[url] = (
+                            str(src.get("title") or ""),
+                            str(src.get("site_name") or ""),
+                        )
+                page = call.get("page")
+                if isinstance(page, dict) and page.get("url"):
+                    url = str(page["url"])
+                    source_meta.setdefault(url, (str(page.get("title") or ""), ""))
+
+    seen: set[str] = set()
+    result: list[Citation] = []
+
+    if isinstance(annotations, list):
+        for ann in annotations:
+            if not isinstance(ann, dict):
+                continue
+            url_cit = ann.get("url_citation")
+            if not isinstance(url_cit, dict):
+                continue
+            url = str(url_cit.get("url") or "").strip()
+            if not url or url in seen:
+                continue
+            seen.add(url)
+            meta_title, site_name = source_meta.get(url, ("", ""))
+            title = str(url_cit.get("title") or "").strip() or meta_title or url
+            result.append(Citation(url=url, title=title, site_name=site_name))
+
+    # Fallback: if server returned search sources without explicit annotations
+    if not result and source_meta:
+        for url, (title, site_name) in list(source_meta.items())[:5]:
+            result.append(Citation(url=url, title=title or url, site_name=site_name))
+
+    return tuple(result)
+
+
 class DeepSeekClient:
-    """Streaming DeepSeek Vision + Thinking Mode client."""
+    """Streaming DeepSeek Vision + Thinking Mode + Web Search client."""
 
     def __init__(self, config: AppConfig) -> None:
         self.config = config.normalized()
@@ -128,8 +223,6 @@ class DeepSeekClient:
 
     def _endpoint(self, path: str) -> str:
         base = self.config.base_url.rstrip("/")
-        if base.endswith("/v1"):
-            return f"{base}{path}"
         return f"{base}{path}"
 
     def _headers(self, api_key: str) -> dict[str, str]:
@@ -137,7 +230,7 @@ class DeepSeekClient:
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
             "Accept": "text/event-stream, application/json",
-            "User-Agent": "StudyAssistant/0.1.0",
+            "User-Agent": "StudyAssistant/0.2.0",
         }
 
     def build_vision_payload(
@@ -180,6 +273,12 @@ class DeepSeekClient:
         else:
             payload["thinking"] = {"type": "disabled"}
 
+        if self.config.web_search_enabled:
+            payload["tools"] = [
+                {"type": "deepseek_web_search"},
+                {"type": "deepseek_read_url"},
+            ]
+
         return payload
 
     def test_connection(self) -> tuple[bool, str, list[str]]:
@@ -193,7 +292,7 @@ class DeepSeekClient:
             headers={
                 "Authorization": f"Bearer {api_key}",
                 "Accept": "application/json",
-                "User-Agent": "StudyAssistant/0.1.0",
+                "User-Agent": "StudyAssistant/0.2.0",
             },
             method="GET",
         )
@@ -213,7 +312,7 @@ class DeepSeekClient:
                     note = (
                         f"连接成功！可用模型：{', '.join(models)}"
                         if has_current
-                        else f"连接成功！当前设置模型 `{self.config.model}` 未出现在列表中（可用：{', '.join(models)}）"
+                        else f"连接成功！当前模型 `{self.config.model}` 未在列表中（可用：{', '.join(models)}）"
                     )
                 else:
                     note = "连接成功！"
@@ -231,11 +330,11 @@ class DeepSeekClient:
         cancel_event: Optional[threading.Event] = None,
         max_retries: int = 2,
     ) -> Iterator[StreamChunk]:
-        """Encode `image` and stream reasoning + answer chunks from DeepSeek API."""
+        """Encode `image` and stream reasoning, web-search status, and answer chunks."""
         api_key = self.config.effective_api_key()
         if not api_key:
             raise DeepSeekAPIError(
-                "尚未配置 DeepSeek API Key。请点击右上角“设置”填写 API Key，或在环境变量中设置 DEEPSEEK_API_KEY。"
+                "尚未配置 DeepSeek API Key。请点击「⚙」填写 API Key，或在环境变量中设置 DEEPSEEK_API_KEY。"
             )
 
         encoded = encode_image_for_api(image)
@@ -277,16 +376,22 @@ class DeepSeekClient:
         try:
             content_type = (response.headers.get("Content-Type") or "").lower()
             if "application/json" in content_type and "text/event-stream" not in content_type:
-                # Graceful fallback if a proxy returns a non-streaming JSON payload
                 raw_json = response.read().decode("utf-8", errors="replace")
                 parsed = json.loads(raw_json)
+                if isinstance(parsed.get("error"), dict):
+                    err_msg = parsed["error"].get("message") or json.dumps(parsed["error"], ensure_ascii=False)
+                    raise DeepSeekAPIError(f"返回错误：{err_msg}")
                 choices = parsed.get("choices") or []
                 usage = _parse_usage(parsed.get("usage"))
                 if choices:
                     msg = choices[0].get("message") or {}
+                    citations = _extract_citations(
+                        msg.get("annotations"), msg.get("server_tool_calls")
+                    )
                     yield StreamChunk(
                         reasoning_delta=str(msg.get("reasoning_content") or ""),
                         content_delta=str(msg.get("content") or ""),
+                        citations=citations,
                         finish_reason=choices[0].get("finish_reason"),
                         usage=usage,
                     )
@@ -300,7 +405,6 @@ class DeepSeekClient:
                     break
                 line = raw_line.decode("utf-8", errors="replace").strip()
                 if not line or line.startswith(":"):
-                    # Keep-alive comments or blank SSE separators
                     continue
                 if not line.startswith("data:"):
                     continue
@@ -324,10 +428,23 @@ class DeepSeekClient:
                     reasoning_delta = str(delta.get("reasoning_content") or "")
                     content_delta = str(delta.get("content") or "")
                     finish_reason = choice.get("finish_reason")
-                    if reasoning_delta or content_delta or finish_reason or usage:
+                    status_hint = _format_tool_event_hint(choice.get("server_tool_event"))
+                    citations = _extract_citations(
+                        delta.get("annotations"), delta.get("server_tool_calls")
+                    )
+                    if (
+                        reasoning_delta
+                        or content_delta
+                        or status_hint
+                        or citations
+                        or finish_reason
+                        or usage
+                    ):
                         yield StreamChunk(
                             reasoning_delta=reasoning_delta,
                             content_delta=content_delta,
+                            status_hint=status_hint,
+                            citations=citations,
                             finish_reason=finish_reason,
                             usage=usage,
                         )

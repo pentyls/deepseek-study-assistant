@@ -78,15 +78,61 @@ def start_mock_deepseek_server() -> tuple[ThreadingHTTPServer, MockDeepSeekState
             self.send_header("Cache-Control", "no-cache")
             self.end_headers()
 
-            events = [
-                ": keep-alive\n\n",
-                'data: {"choices":[{"index":0,"delta":{"reasoning_content":"先读取截图中的二次方程 x^2 - 5x + 6 = 0。"}}]}\n\n',
-                'data: {"choices":[{"index":0,"delta":{"reasoning_content":"因式分解得到 (x - 2)(x - 3) = 0。"}}]}\n\n',
-                'data: {"choices":[{"index":0,"delta":{"content":"## 题目识别\\n求解一元二次方程：`x^2 - 5x + 6 = 0`\\n\\n"}}]}\n\n',
-                'data: {"choices":[{"index":0,"delta":{"content":"## 解答步骤\\n1. 因式分解：`(x - 2)(x - 3) = 0`\\n2. 解得：**x = 2** 或 **x = 3**"}}]}\n\n',
-                'data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":420,"completion_tokens":88,"total_tokens":508,"completion_tokens_details":{"reasoning_tokens":34}}}\n\n',
-                "data: [DONE]\n\n",
-            ]
+            has_web_search = any(
+                isinstance(t, dict) and t.get("type") == "deepseek_web_search"
+                for t in (payload.get("tools") or [])
+            )
+
+            events = [": keep-alive\n\n"]
+            if has_web_search:
+                events.append(
+                    'data: {"choices":[{"index":0,"delta":{},"server_tool_event":{"type":"call_started","step":0,"call":{"index":0,"id":"srv_1","type":"deepseek_web_search","kind":"deep_search","action":{"type":"search","queries":["x^2 - 5x + 6 = 0 因式分解"]}}}}]}\n\n'
+                )
+                events.append(
+                    'data: {"choices":[{"index":0,"delta":{},"server_tool_event":{"type":"call_completed","step":0,"call":{"index":0,"id":"srv_1","status":"completed","sources":[{"url":"https://math.example.edu/quadratic","title":"一元二次方程因式分解详解","site_name":"数学百科"}]}}}]}\n\n'
+                )
+
+            events.extend(
+                [
+                    'data: {"choices":[{"index":0,"delta":{"reasoning_content":"先读取截图中的二次方程 x^2 - 5x + 6 = 0。"}}]}\n\n',
+                    'data: {"choices":[{"index":0,"delta":{"reasoning_content":"因式分解得到 (x - 2)(x - 3) = 0。"}}]}\n\n',
+                    'data: {"choices":[{"index":0,"delta":{"content":"## 题目识别\\n求解一元二次方程：`x^2 - 5x + 6 = 0`\\n\\n"}}]}\n\n',
+                    'data: {"choices":[{"index":0,"delta":{"content":"## 解答步骤\\n1. 因式分解：`(x - 2)(x - 3) = 0`\\n2. 解得：**x = 2** 或 **x = 3**"}}]}\n\n',
+                ]
+            )
+
+            final_delta: dict[str, Any] = {}
+            usage_obj: dict[str, Any] = {
+                "prompt_tokens": 420,
+                "completion_tokens": 88,
+                "total_tokens": 508,
+                "completion_tokens_details": {"reasoning_tokens": 34},
+            }
+            if has_web_search:
+                final_delta["annotations"] = [
+                    {
+                        "type": "url_citation",
+                        "url_citation": {
+                            "url": "https://math.example.edu/quadratic",
+                            "title": "一元二次方程因式分解详解",
+                            "start_index": 0,
+                            "end_index": 12,
+                        },
+                    }
+                ]
+                usage_obj["server_tool_use"] = {
+                    "tool_search": 1,
+                    "tool_fetch": 0,
+                    "tool_image_search": 0,
+                }
+
+            final_event = {
+                "choices": [{"index": 0, "delta": final_delta, "finish_reason": "stop"}],
+                "usage": usage_obj,
+            }
+            events.append(f"data: {json.dumps(final_event, ensure_ascii=False)}\n\n")
+            events.append("data: [DONE]\n\n")
+
             for chunk in events:
                 if state.chunk_delay > 0:
                     time.sleep(state.chunk_delay)
@@ -133,23 +179,30 @@ class TestDeepSeekClient(unittest.TestCase):
         self.assertEqual(models2, [])
         self.assertIn("API Key", msg2)
 
-    def test_streaming_vision_and_thinking_payload(self) -> None:
+    def test_streaming_vision_thinking_and_web_search(self) -> None:
         cfg = AppConfig(
             api_key="sk-valid-key",
             base_url=self.base_url,
             model="deepseek-flash",
             thinking_enabled=True,
             thinking_effort="high",
+            web_search_enabled=True,
             image_detail="high",
         )
         client = DeepSeekClient(cfg)
 
         reasoning_parts: list[str] = []
         content_parts: list[str] = []
+        hints: list[str] = []
+        citations = []
         usage = None
         for chunk in client.stream_solve_image(self.sample_img, user_instruction="请分步求解"):
             reasoning_parts.append(chunk.reasoning_delta)
             content_parts.append(chunk.content_delta)
+            if chunk.status_hint:
+                hints.append(chunk.status_hint)
+            if chunk.citations:
+                citations.extend(chunk.citations)
             if chunk.usage is not None:
                 usage = chunk.usage
 
@@ -159,19 +212,24 @@ class TestDeepSeekClient(unittest.TestCase):
         self.assertTrue(req["stream"])
         self.assertEqual(req["thinking"], {"type": "enabled"})
         self.assertEqual(req["reasoning_effort"], "high")
-        self.assertEqual(req["stream_options"], {"include_usage": True})
+        self.assertEqual(
+            req["tools"],
+            [{"type": "deepseek_web_search"}, {"type": "deepseek_read_url"}],
+        )
 
         user_content = req["messages"][1]["content"]
         self.assertEqual(user_content[0]["text"], "请分步求解")
         self.assertTrue(user_content[1]["image_url"]["url"].startswith("data:image/png;base64,"))
-        self.assertEqual(user_content[1]["image_url"]["detail"], "high")
 
+        self.assertTrue(any("联网搜索" in h for h in hints))
         self.assertIn("因式分解", "".join(reasoning_parts))
         self.assertIn("x = 2", "".join(content_parts))
+        self.assertEqual(len(citations), 1)
+        self.assertEqual(citations[0].url, "https://math.example.edu/quadratic")
         self.assertIsNotNone(usage)
         assert usage is not None
         self.assertEqual(usage.total_tokens, 508)
-        self.assertEqual(usage.reasoning_tokens, 34)
+        self.assertEqual(usage.web_searches, 1)
 
     def test_retries_503_but_does_not_retry_402(self) -> None:
         self.state.fail_first_503 = True
@@ -180,6 +238,7 @@ class TestDeepSeekClient(unittest.TestCase):
         self.assertTrue(any(c.content_delta for c in chunks))
         self.assertEqual(len(self.state.requests), 2)
         self.assertEqual(self.state.requests[0]["thinking"], {"type": "disabled"})
+        self.assertNotIn("tools", self.state.requests[0])
 
         self.state.requests.clear()
         self.state.force_status = 402

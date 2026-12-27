@@ -31,10 +31,13 @@ class TestConfig(unittest.TestCase):
                 model="deepseek-flash",
                 thinking_enabled=True,
                 thinking_effort="max",
+                web_search_enabled=True,
                 image_detail="original",
                 hotkey="<ctrl>+<shift>+a",
+                toggle_hotkey="<ctrl>+<alt>+q",
                 always_on_top=False,
                 hide_before_capture=True,
+                opacity=0.85,
                 timeout_seconds=90.0,
             )
             saved = save_config(original, cfg_path)
@@ -48,8 +51,11 @@ class TestConfig(unittest.TestCase):
             self.assertEqual(loaded.base_url, DEFAULT_BASE_URL)
             self.assertEqual(loaded.model, DEFAULT_MODEL)
             self.assertEqual(loaded.thinking_effort, "max")
+            self.assertTrue(loaded.web_search_enabled)
             self.assertEqual(loaded.image_detail, "original")
             self.assertEqual(loaded.hotkey, "<ctrl>+<shift>+a")
+            self.assertEqual(loaded.toggle_hotkey, "<ctrl>+<alt>+q")
+            self.assertAlmostEqual(loaded.opacity, 0.85)
             self.assertFalse(loaded.always_on_top)
 
     def test_invalid_values_normalize_safely(self) -> None:
@@ -58,12 +64,14 @@ class TestConfig(unittest.TestCase):
             model="",
             thinking_effort="invalid-effort",
             image_detail="ultra-hd",
+            opacity=0.1,
             timeout_seconds=1.0,
         ).normalized()
         self.assertEqual(cfg.base_url, DEFAULT_BASE_URL)
         self.assertEqual(cfg.model, DEFAULT_MODEL)
         self.assertEqual(cfg.thinking_effort, "high")
         self.assertEqual(cfg.image_detail, "high")
+        self.assertEqual(cfg.opacity, 0.45)
         self.assertEqual(cfg.timeout_seconds, 10.0)
 
     def test_dotenv_fallback(self) -> None:

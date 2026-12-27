@@ -1,4 +1,4 @@
-"""Settings dialog for configuring DeepSeek API, model options, and hotkey."""
+"""Settings dialog for configuring DeepSeek API, Web Search, opacity, and hotkeys."""
 
 from __future__ import annotations
 
@@ -34,7 +34,8 @@ class SettingsDialog(tk.Toplevel):
         self.title("设置 · DeepSeek 学习助手")
         self.configure(bg=COLORS["bg_app"])
         self.resizable(True, True)
-        self.minsize(540, 560)
+        self.minsize(540, 610)
+        self.attributes("-topmost", True)
         self.transient(parent)
 
         # Bound Tk variables
@@ -44,8 +45,11 @@ class SettingsDialog(tk.Toplevel):
         self.model_var = tk.StringVar(value=config.model)
         self.thinking_var = tk.BooleanVar(value=config.thinking_enabled)
         self.effort_var = tk.StringVar(value=config.thinking_effort)
+        self.web_search_var = tk.BooleanVar(value=config.web_search_enabled)
         self.detail_var = tk.StringVar(value=config.image_detail)
         self.hotkey_var = tk.StringVar(value=config.hotkey)
+        self.toggle_hotkey_var = tk.StringVar(value=config.toggle_hotkey)
+        self.opacity_var = tk.IntVar(value=int(round(config.opacity * 100)))
         self.hide_capture_var = tk.BooleanVar(value=config.hide_before_capture)
         self.timeout_var = tk.StringVar(value=str(int(config.timeout_seconds)))
 
@@ -65,19 +69,19 @@ class SettingsDialog(tk.Toplevel):
         card.columnconfigure(1, weight=1)
 
         row = 0
-        ttk.Label(card, text="DeepSeek API 配置", style="PanelTitle.TLabel").grid(
+        ttk.Label(card, text="DeepSeek API 与功能配置", style="PanelTitle.TLabel").grid(
             row=row, column=0, columnspan=3, sticky="w", pady=(0, 10)
         )
 
         # API Key
         row += 1
         ttk.Label(card, text="API Key：", style="Muted.TLabel").grid(
-            row=row, column=0, sticky="w", pady=5, padx=(0, 8)
+            row=row, column=0, sticky="w", pady=4, padx=(0, 8)
         )
         self.api_key_entry = ttk.Entry(
             card, textvariable=self.api_key_var, show="•", style="Dark.TEntry"
         )
-        self.api_key_entry.grid(row=row, column=1, sticky="ew", pady=5)
+        self.api_key_entry.grid(row=row, column=1, sticky="ew", pady=4)
         ttk.Checkbutton(
             card,
             text="显示",
@@ -89,35 +93,34 @@ class SettingsDialog(tk.Toplevel):
         # Base URL
         row += 1
         ttk.Label(card, text="Base URL：", style="Muted.TLabel").grid(
-            row=row, column=0, sticky="w", pady=5, padx=(0, 8)
+            row=row, column=0, sticky="w", pady=4, padx=(0, 8)
         )
         ttk.Entry(card, textvariable=self.base_url_var, style="Dark.TEntry").grid(
-            row=row, column=1, columnspan=2, sticky="ew", pady=5
+            row=row, column=1, columnspan=2, sticky="ew", pady=4
         )
 
         # Model
         row += 1
         ttk.Label(card, text="视觉模型：", style="Muted.TLabel").grid(
-            row=row, column=0, sticky="w", pady=5, padx=(0, 8)
+            row=row, column=0, sticky="w", pady=4, padx=(0, 8)
         )
-        model_combo = ttk.Combobox(
+        ttk.Combobox(
             card,
             textvariable=self.model_var,
             values=("deepseek-flash", "deepseek-v4-flash-vision-exp"),
             style="Dark.TCombobox",
-        )
-        model_combo.grid(row=row, column=1, columnspan=2, sticky="ew", pady=5)
+        ).grid(row=row, column=1, columnspan=2, sticky="ew", pady=4)
 
         # Thinking + Effort
         row += 1
         ttk.Label(card, text="深度思考：", style="Muted.TLabel").grid(
-            row=row, column=0, sticky="w", pady=5, padx=(0, 8)
+            row=row, column=0, sticky="w", pady=4, padx=(0, 8)
         )
         think_row = ttk.Frame(card, style="Panel.TFrame")
-        think_row.grid(row=row, column=1, columnspan=2, sticky="ew", pady=5)
+        think_row.grid(row=row, column=1, columnspan=2, sticky="ew", pady=4)
         ttk.Checkbutton(
             think_row,
-            text="启用思考模式（推荐用于数理推导）",
+            text="启用思考模式",
             variable=self.thinking_var,
             style="Toolbar.TCheckbutton",
         ).pack(side=tk.LEFT)
@@ -131,13 +134,25 @@ class SettingsDialog(tk.Toplevel):
             style="Dark.TCombobox",
         ).pack(side=tk.LEFT)
 
+        # Web Search
+        row += 1
+        ttk.Label(card, text="联网搜索：", style="Muted.TLabel").grid(
+            row=row, column=0, sticky="w", pady=4, padx=(0, 8)
+        )
+        ttk.Checkbutton(
+            card,
+            text="启用 DeepSeek 服务端联网搜索（支持联网查题、以图搜图与引用来源）",
+            variable=self.web_search_var,
+            style="Toolbar.TCheckbutton",
+        ).grid(row=row, column=1, columnspan=2, sticky="w", pady=4)
+
         # Image detail & Timeout
         row += 1
         ttk.Label(card, text="图像细节：", style="Muted.TLabel").grid(
-            row=row, column=0, sticky="w", pady=5, padx=(0, 8)
+            row=row, column=0, sticky="w", pady=4, padx=(0, 8)
         )
         img_row = ttk.Frame(card, style="Panel.TFrame")
-        img_row.grid(row=row, column=1, columnspan=2, sticky="ew", pady=5)
+        img_row.grid(row=row, column=1, columnspan=2, sticky="ew", pady=4)
         ttk.Combobox(
             img_row,
             textvariable=self.detail_var,
@@ -151,15 +166,55 @@ class SettingsDialog(tk.Toplevel):
             side=tk.LEFT
         )
 
-        # Hotkey
+        # Opacity slider
         row += 1
-        ttk.Label(card, text="全局快捷键：", style="Muted.TLabel").grid(
-            row=row, column=0, sticky="w", pady=5, padx=(0, 8)
+        ttk.Label(card, text="窗口透明度：", style="Muted.TLabel").grid(
+            row=row, column=0, sticky="w", pady=4, padx=(0, 8)
+        )
+        op_row = ttk.Frame(card, style="Panel.TFrame")
+        op_row.grid(row=row, column=1, columnspan=2, sticky="ew", pady=4)
+        self.opacity_label = ttk.Label(
+            op_row, text=f"{self.opacity_var.get()}%", style="Muted.TLabel", width=5
+        )
+        scale = tk.Scale(
+            op_row,
+            from_=55,
+            to=100,
+            orient=tk.HORIZONTAL,
+            variable=self.opacity_var,
+            showvalue=False,
+            bg=COLORS["bg_panel"],
+            fg=COLORS["text_primary"],
+            troughcolor=COLORS["bg_input"],
+            activebackground=COLORS["cyan"],
+            highlightthickness=0,
+            bd=0,
+            command=lambda val: self.opacity_label.configure(text=f"{int(float(val))}%"),
+        )
+        scale.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        self.opacity_label.pack(side=tk.LEFT, padx=(8, 0))
+
+        # Capture Hotkey
+        row += 1
+        ttk.Label(card, text="截屏快捷键：", style="Muted.TLabel").grid(
+            row=row, column=0, sticky="w", pady=4, padx=(0, 8)
         )
         ttk.Entry(card, textvariable=self.hotkey_var, style="Dark.TEntry").grid(
-            row=row, column=1, sticky="ew", pady=5
+            row=row, column=1, sticky="ew", pady=4
         )
-        ttk.Label(card, text="如 <ctrl>+<alt>+s", style="Muted.TLabel").grid(
+        ttk.Label(card, text="默认 <ctrl>+<alt>+s", style="Muted.TLabel").grid(
+            row=row, column=2, sticky="w", padx=(8, 0)
+        )
+
+        # Toggle Show/Hide Hotkey
+        row += 1
+        ttk.Label(card, text="显隐快捷键：", style="Muted.TLabel").grid(
+            row=row, column=0, sticky="w", pady=4, padx=(0, 8)
+        )
+        ttk.Entry(card, textvariable=self.toggle_hotkey_var, style="Dark.TEntry").grid(
+            row=row, column=1, sticky="ew", pady=4
+        )
+        ttk.Label(card, text="默认 <ctrl>+<alt>+h", style="Muted.TLabel").grid(
             row=row, column=2, sticky="w", padx=(8, 0)
         )
 
@@ -167,15 +222,15 @@ class SettingsDialog(tk.Toplevel):
         row += 1
         ttk.Checkbutton(
             card,
-            text="框选截屏前自动隐藏主窗口（避免遮挡屏幕题目）",
+            text="框选截屏前自动隐藏悬浮窗（避免遮挡题目）",
             variable=self.hide_capture_var,
             style="Toolbar.TCheckbutton",
-        ).grid(row=row, column=1, columnspan=2, sticky="w", pady=6)
+        ).grid(row=row, column=1, columnspan=2, sticky="w", pady=5)
 
         # System Prompt
         row += 1
         prompt_head = ttk.Frame(card, style="Panel.TFrame")
-        prompt_head.grid(row=row, column=0, columnspan=3, sticky="ew", pady=(10, 4))
+        prompt_head.grid(row=row, column=0, columnspan=3, sticky="ew", pady=(8, 4))
         ttk.Label(prompt_head, text="系统提示词（System Prompt）", style="PanelTitle.TLabel").pack(
             side=tk.LEFT
         )
@@ -189,7 +244,7 @@ class SettingsDialog(tk.Toplevel):
         row += 1
         self.prompt_text = tk.Text(
             card,
-            height=6,
+            height=5,
             wrap=tk.WORD,
             bg=COLORS["bg_input"],
             fg=COLORS["text_primary"],
@@ -203,7 +258,7 @@ class SettingsDialog(tk.Toplevel):
             pady=6,
         )
         self.prompt_text.insert("1.0", config.system_prompt)
-        self.prompt_text.grid(row=row, column=0, columnspan=3, sticky="nsew", pady=(0, 10))
+        self.prompt_text.grid(row=row, column=0, columnspan=3, sticky="nsew", pady=(0, 8))
         card.rowconfigure(row, weight=1)
 
         # Connection test status line
@@ -219,11 +274,11 @@ class SettingsDialog(tk.Toplevel):
             justify=tk.LEFT,
             wraplength=490,
         )
-        self.test_status_label.grid(row=row, column=0, columnspan=3, sticky="ew", pady=(0, 8))
+        self.test_status_label.grid(row=row, column=0, columnspan=3, sticky="ew", pady=(0, 6))
 
         # Action buttons
         btn_bar = ttk.Frame(outer, style="App.TFrame")
-        btn_bar.pack(fill=tk.X, pady=(12, 0))
+        btn_bar.pack(fill=tk.X, pady=(10, 0))
 
         self.test_btn = ttk.Button(
             btn_bar,
@@ -259,10 +314,13 @@ class SettingsDialog(tk.Toplevel):
             model=self.model_var.get(),
             thinking_enabled=self.thinking_var.get(),
             thinking_effort=self.effort_var.get(),
+            web_search_enabled=self.web_search_var.get(),
             image_detail=self.detail_var.get(),
             system_prompt=self.prompt_text.get("1.0", tk.END).strip(),
             hotkey=self.hotkey_var.get(),
+            toggle_hotkey=self.toggle_hotkey_var.get(),
             hide_before_capture=self.hide_capture_var.get(),
+            opacity=self.opacity_var.get() / 100.0,
             timeout_seconds=timeout,
         ).normalized()
 

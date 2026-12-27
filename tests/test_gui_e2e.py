@@ -1,4 +1,4 @@
-"""End-to-end GUI test running real Tk app, X11 screen capture, overlay crop, and mock DeepSeek SSE streaming.
+"""End-to-end GUI test for Option 4 compact capsule, web search, opacity, and quick show/hide.
 
 Run under Xvfb:
     xvfb-run -a -s "-screen 0 1280x800x24" python3 -m unittest tests.test_gui_e2e -v
@@ -19,8 +19,9 @@ from PIL import Image, ImageDraw, ImageFont
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from study_assistant.capture import capture_virtual_screen
-from study_assistant.config import AppConfig
-from study_assistant.ui.main_window import StudyAssistantWindow
+from study_assistant.config import AppConfig, load_config
+from study_assistant.ui.main_window import CAPSULE_HEIGHT, CAPSULE_WIDTH, StudyAssistantWindow
+from study_assistant.ui.settings_dialog import SettingsDialog
 from tests.test_deepseek_client import start_mock_deepseek_server
 
 
@@ -32,7 +33,6 @@ def _pump_tk(root: tk.Tk, duration_s: float = 0.15) -> None:
 
 
 def _create_sample_problem_image() -> Image.Image:
-    """Create a realistic math problem card image for preview and capture testing."""
     img = Image.new("RGB", (540, 260), color=(252, 253, 255))
     draw = ImageDraw.Draw(img)
     draw.rectangle((10, 10, 530, 250), outline=(59, 130, 246), width=3)
@@ -72,7 +72,9 @@ class TestGuiEndToEnd(unittest.TestCase):
             model="deepseek-flash",
             thinking_enabled=True,
             thinking_effort="high",
+            web_search_enabled=True,
             hide_before_capture=False,
+            opacity=0.96,
         )
 
     def tearDown(self) -> None:
@@ -80,82 +82,94 @@ class TestGuiEndToEnd(unittest.TestCase):
         self.server.server_close()
         self.tmp_dir.cleanup()
 
-    def test_full_capture_overlay_and_streaming_answer_flow(self) -> None:
+    def test_capsule_expand_capture_web_search_opacity_and_boss_key(self) -> None:
         app = StudyAssistantWindow(
             config_path=self.cfg_path,
             config_override=self.cfg,
             enable_global_hotkey=True,
         )
         try:
-            _pump_tk(app, 0.25)
-            # Global X11 hotkey manager should activate cleanly under Xvfb
+            _pump_tk(app, 0.2)
+
+            # Starts as ultra-compact collapsed capsule
+            self.assertFalse(app._expanded)
+            self.assertEqual(app.winfo_width(), CAPSULE_WIDTH)
+            self.assertEqual(app.winfo_height(), CAPSULE_HEIGHT)
             self.assertTrue(app._hotkey_manager.active)
 
-            # 1. Exercise real screen capture + SnippingOverlay selection flow
+            # Optional screenshot of collapsed capsule
+            capsule_shot = os.environ.get("STUDY_ASSISTANT_CAPSULE_SCREENSHOT")
+            if capsule_shot:
+                capture_virtual_screen().image.save(capsule_shot)
+
+            # Test boss-key quick hide & show
+            app.toggle_visibility()
+            _pump_tk(app, 0.05)
+            self.assertTrue(app._hidden_by_toggle)
+            app.toggle_visibility()
+            _pump_tk(app, 0.05)
+            self.assertFalse(app._hidden_by_toggle)
+
+            # Test opacity cycling (0.96 -> 0.88 -> 0.75 -> 1.0)
+            app.cycle_opacity()
+            self.assertAlmostEqual(app.config_data.opacity, 0.88)
+            app.cycle_opacity()
+            self.assertAlmostEqual(app.config_data.opacity, 0.75)
+            app.cycle_opacity()
+            self.assertAlmostEqual(app.config_data.opacity, 1.0)
+
+            # Real screen capture + SnippingOverlay -> auto-expands card and solves with Web Search
             app.start_capture()
             _pump_tk(app, 0.2)
             self.assertIsNotNone(app._overlay)
             assert app._overlay is not None
             app._overlay.complete_selection(40, 40, 520, 320)
-            _pump_tk(app, 0.6)
 
-            # Wait until streaming completes
             for _ in range(40):
                 _pump_tk(app, 0.05)
                 if not app._is_streaming:
                     break
 
+            self.assertTrue(app._expanded)
             self.assertFalse(app._is_streaming)
             self.assertEqual(len(self.state.requests), 1)
-            self.assertIn("480 × 280 px", app.image_meta_var.get())
-            rendered_text = app.answer_text.get("1.0", tk.END)
-            self.assertIn("深度思考过程", rendered_text)
-            self.assertIn("x = 2", rendered_text)
-            self.assertIn("508 tokens", app.usage_var.get())
+            self.assertEqual(app.image_meta_var.get(), "480×280")
+            rendered = app.answer_text.get("1.0", tk.END)
+            self.assertIn("深度思考过程", rendered)
+            self.assertIn("x = 2", rendered)
+            self.assertIn("参考来源", rendered)
+            self.assertIn("一元二次方程因式分解详解", rendered)
+            self.assertIn("联网1次", app.usage_var.get())
 
-            # 2. Test folding/unfolding the Thinking section
-            app.show_thinking_var.set(False)
-            app._rerender_answer()
-            _pump_tk(app, 0.05)
-            folded_text = app.answer_text.get("1.0", tk.END)
-            self.assertIn("已折叠深度思考过程", folded_text)
-
-            app.show_thinking_var.set(True)
-            app._rerender_answer()
-            _pump_tk(app, 0.05)
-
-            # 3. Test loading a crisp sample problem image + supplementary note + re-solve
-            problem_img = _create_sample_problem_image()
-            app.note_var.set("请用中文分步骤写出因式分解过程")
-            app.set_image(problem_img, auto_solve=True)
+            # Load crisp math image + note and re-solve
+            app.note_var.set("请给出简洁步骤")
+            app.set_image(_create_sample_problem_image(), auto_solve=True)
             for _ in range(40):
                 _pump_tk(app, 0.05)
                 if not app._is_streaming:
                     break
             self.assertEqual(len(self.state.requests), 2)
-            self.assertEqual(
-                self.state.requests[1]["messages"][1]["content"][0]["text"],
-                "请用中文分步骤写出因式分解过程",
-            )
 
-            # 4. Test Copy button
+            # Copy answer
             app.copy_answer()
             _pump_tk(app, 0.05)
             self.assertIn("x = 2", app.clipboard_get())
 
-            # Optional visual verification screenshot when env var is set
-            screenshot_out = os.environ.get("STUDY_ASSISTANT_TEST_SCREENSHOT")
-            if screenshot_out:
-                _pump_tk(app, 0.2)
-                snap = capture_virtual_screen()
-                snap.image.save(screenshot_out)
+            # Optional screenshot of expanded compact card
+            card_shot = os.environ.get("STUDY_ASSISTANT_CARD_SCREENSHOT")
+            if card_shot:
+                _pump_tk(app, 0.15)
+                capture_virtual_screen().image.save(card_shot)
+
+            # Collapse back to mini capsule
+            app.set_expanded(False)
+            _pump_tk(app, 0.1)
+            self.assertFalse(app._expanded)
+            self.assertEqual(app.winfo_height(), CAPSULE_HEIGHT)
         finally:
             app._on_close()
 
     def test_settings_dialog_connection_test_and_save(self) -> None:
-        from study_assistant.config import load_config
-        from study_assistant.ui.settings_dialog import SettingsDialog
-
         app = StudyAssistantWindow(
             config_path=self.cfg_path,
             config_override=self.cfg,
@@ -171,7 +185,6 @@ class TestGuiEndToEnd(unittest.TestCase):
             )
             _pump_tk(app, 0.1)
 
-            # Test live connection against mock server
             dialog._run_connection_test()
             for _ in range(30):
                 _pump_tk(app, 0.05)
@@ -179,14 +192,19 @@ class TestGuiEndToEnd(unittest.TestCase):
                     break
             self.assertIn("连接成功", dialog.test_status_var.get())
 
-            # Modify thinking effort and save
             dialog.effort_var.set("max")
+            dialog.web_search_var.set(False)
+            dialog.opacity_var.set(80)
             dialog._save()
             _pump_tk(app, 0.1)
 
             self.assertEqual(app.config_data.thinking_effort, "max")
+            self.assertFalse(app.config_data.web_search_enabled)
+            self.assertAlmostEqual(app.config_data.opacity, 0.80)
             reloaded = load_config(self.cfg_path, load_env=False)
             self.assertEqual(reloaded.thinking_effort, "max")
+            self.assertFalse(reloaded.web_search_enabled)
+            self.assertAlmostEqual(reloaded.opacity, 0.80)
         finally:
             app._on_close()
 

@@ -16,8 +16,10 @@ from typing import Any
 DEFAULT_BASE_URL = "https://api.deepseek.com"
 DEFAULT_MODEL = "deepseek-flash"
 DEFAULT_HOTKEY = "<ctrl>+<alt>+s"
+DEFAULT_TOGGLE_HOTKEY = "<ctrl>+<alt>+h"
 DEFAULT_IMAGE_DETAIL = "high"  # "low" | "high" | "original" | "auto"
 DEFAULT_THINKING_EFFORT = "high"  # "none" | "low" | "high" | "max"
+DEFAULT_OPACITY = 0.96
 
 DEFAULT_SYSTEM_PROMPT = (
     "你是一位耐心、严谨且条理清晰的全学科学习助手。\n"
@@ -32,6 +34,7 @@ DEFAULT_SYSTEM_PROMPT = (
 
 VALID_EFFORTS = ("none", "low", "high", "max")
 VALID_IMAGE_DETAILS = ("auto", "low", "high", "original")
+OPACITY_PRESETS = (1.0, 0.88, 0.75)
 
 
 def load_dotenv_file(dotenv_path: Path | None = None) -> dict[str, str]:
@@ -88,32 +91,44 @@ class AppConfig:
     model: str = DEFAULT_MODEL
     thinking_enabled: bool = True
     thinking_effort: str = DEFAULT_THINKING_EFFORT
+    web_search_enabled: bool = False
     image_detail: str = DEFAULT_IMAGE_DETAIL
     system_prompt: str = DEFAULT_SYSTEM_PROMPT
     hotkey: str = DEFAULT_HOTKEY
+    toggle_hotkey: str = DEFAULT_TOGGLE_HOTKEY
     always_on_top: bool = True
     hide_before_capture: bool = True
+    opacity: float = DEFAULT_OPACITY
     timeout_seconds: float = 120.0
 
     def normalized(self) -> "AppConfig":
-        """Return a sanitized copy with valid enum/URL values."""
+        """Return a sanitized copy with valid enum/URL/opacity values."""
         effort = self.thinking_effort if self.thinking_effort in VALID_EFFORTS else DEFAULT_THINKING_EFFORT
         detail = self.image_detail if self.image_detail in VALID_IMAGE_DETAILS else DEFAULT_IMAGE_DETAIL
         base_url = (self.base_url or DEFAULT_BASE_URL).strip().rstrip("/")
         model = (self.model or DEFAULT_MODEL).strip()
         hotkey = (self.hotkey or DEFAULT_HOTKEY).strip()
+        toggle_hotkey = (self.toggle_hotkey or DEFAULT_TOGGLE_HOTKEY).strip()
         timeout = max(10.0, float(self.timeout_seconds or 120.0))
+        try:
+            opacity = float(self.opacity)
+        except (TypeError, ValueError):
+            opacity = DEFAULT_OPACITY
+        opacity = max(0.45, min(1.0, opacity))
         return AppConfig(
             api_key=(self.api_key or "").strip(),
             base_url=base_url,
             model=model,
             thinking_enabled=bool(self.thinking_enabled),
             thinking_effort=effort,
+            web_search_enabled=bool(self.web_search_enabled),
             image_detail=detail,
             system_prompt=(self.system_prompt or DEFAULT_SYSTEM_PROMPT).strip(),
             hotkey=hotkey,
+            toggle_hotkey=toggle_hotkey,
             always_on_top=bool(self.always_on_top),
             hide_before_capture=bool(self.hide_before_capture),
+            opacity=round(opacity, 2),
             timeout_seconds=timeout,
         )
 
@@ -147,11 +162,19 @@ def load_config(
         model=str(data.get("model", os.environ.get("DEEPSEEK_MODEL", DEFAULT_MODEL))),
         thinking_enabled=bool(data.get("thinking_enabled", True)),
         thinking_effort=str(data.get("thinking_effort", DEFAULT_THINKING_EFFORT)),
+        web_search_enabled=bool(data.get("web_search_enabled", False)),
         image_detail=str(data.get("image_detail", DEFAULT_IMAGE_DETAIL)),
         system_prompt=str(data.get("system_prompt", DEFAULT_SYSTEM_PROMPT)),
         hotkey=str(data.get("hotkey", os.environ.get("STUDY_ASSISTANT_HOTKEY", DEFAULT_HOTKEY))),
+        toggle_hotkey=str(
+            data.get(
+                "toggle_hotkey",
+                os.environ.get("STUDY_ASSISTANT_TOGGLE_HOTKEY", DEFAULT_TOGGLE_HOTKEY),
+            )
+        ),
         always_on_top=bool(data.get("always_on_top", True)),
         hide_before_capture=bool(data.get("hide_before_capture", True)),
+        opacity=float(data.get("opacity", DEFAULT_OPACITY)),
         timeout_seconds=float(data.get("timeout_seconds", 120.0)),
     ).normalized()
 

@@ -1,0 +1,6 @@
+# Core dependency (required)
+Pillow>=10.0.0
+
+# Recommended desktop enhancements (faster multi-monitor capture & Windows/macOS global hotkey)
+mss>=9.0.1
+pynput>=1.7.7

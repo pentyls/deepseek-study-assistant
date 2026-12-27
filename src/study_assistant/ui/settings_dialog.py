@@ -202,7 +202,7 @@ class SettingsDialog(tk.Toplevel):
         ttk.Entry(card, textvariable=self.hotkey_var, style="Dark.TEntry").grid(
             row=row, column=1, sticky="ew", pady=4
         )
-        ttk.Label(card, text="默认 <ctrl>+<alt>+s", style="Muted.TLabel").grid(
+        ttk.Label(card, text="如 F2 / Ctrl+Alt+S", style="Muted.TLabel").grid(
             row=row, column=2, sticky="w", padx=(8, 0)
         )
 
@@ -214,7 +214,7 @@ class SettingsDialog(tk.Toplevel):
         ttk.Entry(card, textvariable=self.toggle_hotkey_var, style="Dark.TEntry").grid(
             row=row, column=1, sticky="ew", pady=4
         )
-        ttk.Label(card, text="默认 <ctrl>+<alt>+h", style="Muted.TLabel").grid(
+        ttk.Label(card, text="如 F3 / Ctrl+Alt+H", style="Muted.TLabel").grid(
             row=row, column=2, sticky="w", padx=(8, 0)
         )
 

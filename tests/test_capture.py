@@ -78,10 +78,22 @@ class TestCaptureAndHotkey(unittest.TestCase):
                 load_image_file(Path(tmp) / "nonexistent.png")
 
     def test_hotkey_formatting_and_parsing(self) -> None:
+        from study_assistant.hotkey import normalize_hotkey
+
         self.assertEqual(format_hotkey_display("<ctrl>+<alt>+s"), "Ctrl+Alt+S")
+        self.assertEqual(normalize_hotkey("F2"), "<f2>")
+        self.assertEqual(normalize_hotkey("Ctrl+F8"), "<ctrl>+<f8>")
+        self.assertEqual(normalize_hotkey("Alt+Shift+F1"), "<alt>+<shift>+<f1>")
+        self.assertEqual(format_hotkey_display("f2"), "F2")
+        self.assertEqual(format_hotkey_display("ctrl+f8"), "Ctrl+F8")
+
         mods, key = parse_hotkey("<ctrl>+<shift>+f")
         self.assertEqual(mods, {"ctrl", "shift"})
         self.assertEqual(key, "f")
+
+        f_mods, f_key = parse_hotkey("F2")
+        self.assertEqual(f_mods, set())
+        self.assertEqual(f_key, "f2")
 
 
 if __name__ == "__main__":

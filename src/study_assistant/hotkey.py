@@ -16,8 +16,74 @@ from typing import Callable, Optional
 logger = logging.getLogger(__name__)
 
 
+_MODIFIER_ALIASES = {
+    "ctrl": "<ctrl>",
+    "control": "<ctrl>",
+    "alt": "<alt>",
+    "shift": "<shift>",
+    "cmd": "<cmd>",
+    "super": "<cmd>",
+    "win": "<cmd>",
+}
+
+_SPECIAL_KEY_NAMES = {
+    *(f"f{i}" for i in range(1, 25)),
+    "space",
+    "tab",
+    "enter",
+    "return",
+    "esc",
+    "escape",
+    "backspace",
+    "delete",
+    "del",
+    "insert",
+    "ins",
+    "home",
+    "end",
+    "page_up",
+    "page_down",
+    "up",
+    "down",
+    "left",
+    "right",
+    "print_screen",
+    "pause",
+}
+
+_KEY_ALIASES = {
+    "return": "enter",
+    "escape": "esc",
+    "del": "delete",
+    "ins": "insert",
+    "pgup": "page_up",
+    "pgdn": "page_down",
+}
+
+
+def normalize_hotkey(hotkey: str) -> str:
+    """Normalize human-friendly shortcuts (e.g. `F2`, `Ctrl+F8`, `Alt+S`) to pynput syntax."""
+    raw = (hotkey or "").strip()
+    if not raw:
+        return ""
+    tokens: list[str] = []
+    for part in raw.split("+"):
+        token = part.strip().lower().strip("<>")
+        if not token:
+            continue
+        if token in _MODIFIER_ALIASES:
+            tokens.append(_MODIFIER_ALIASES[token])
+        else:
+            token = _KEY_ALIASES.get(token, token)
+            if token in _SPECIAL_KEY_NAMES:
+                tokens.append(f"<{token}>")
+            else:
+                tokens.append(token)
+    return "+".join(tokens)
+
+
 def format_hotkey_display(hotkey: str) -> str:
-    """Convert hotkey syntax like `<ctrl>+<alt>+s` to `Ctrl+Alt+S`."""
+    """Convert hotkey syntax like `<ctrl>+<alt>+s` or `f2` to `Ctrl+Alt+S` / `F2`."""
     mapping = {
         "<ctrl>": "Ctrl",
         "<alt>": "Alt",
@@ -25,16 +91,18 @@ def format_hotkey_display(hotkey: str) -> str:
         "<cmd>": "Cmd",
         "<super>": "Super",
     }
-    parts = [part.strip() for part in hotkey.split("+") if part.strip()]
+    normalized = normalize_hotkey(hotkey) or hotkey
+    parts = [part.strip() for part in normalized.split("+") if part.strip()]
     pretty = [mapping.get(p.lower(), p.strip("<>").upper()) for p in parts]
     return "+".join(pretty)
 
 
 def parse_hotkey(hotkey: str) -> tuple[set[str], str]:
-    """Parse `<ctrl>+<alt>+s` into normalized modifiers and main key string."""
+    """Parse `<ctrl>+<alt>+s` or `F2` into normalized modifiers and main key string."""
+    normalized = normalize_hotkey(hotkey)
     modifiers: set[str] = set()
     main_key = ""
-    for raw in hotkey.split("+"):
+    for raw in normalized.split("+"):
         token = raw.strip().lower()
         if not token:
             continue
@@ -170,7 +238,11 @@ class GlobalHotkeyManager:
     def start_many(self, bindings: dict[str, Callable[[], None]]) -> bool:
         """Start listening for multiple `{hotkey: callback}` entries."""
         self.stop()
-        cleaned = {k.strip(): v for k, v in bindings.items() if k and k.strip()}
+        cleaned: dict[str, Callable[[], None]] = {}
+        for raw_key, cb in bindings.items():
+            norm = normalize_hotkey(raw_key)
+            if norm:
+                cleaned[norm] = cb
         self._bindings = cleaned
         self._last_error = ""
         self._backend = ""

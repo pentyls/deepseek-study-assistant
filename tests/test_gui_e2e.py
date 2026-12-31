@@ -110,12 +110,23 @@ class TestGuiEndToEnd(unittest.TestCase):
             _pump_tk(app, 0.05)
             self.assertFalse(app._hidden_by_toggle)
 
-            # Test opacity cycling (0.96 -> 0.88 -> 0.75 -> 1.0)
+            # Test opacity cycling (0.96 -> 0.65 -> 0.35 -> 0.15 -> 0.0 -> restore via boss-key)
             app.cycle_opacity()
-            self.assertAlmostEqual(app.config_data.opacity, 0.88)
+            self.assertAlmostEqual(app.config_data.opacity, 0.65)
             app.cycle_opacity()
-            self.assertAlmostEqual(app.config_data.opacity, 0.75)
+            self.assertAlmostEqual(app.config_data.opacity, 0.35)
             app.cycle_opacity()
+            self.assertAlmostEqual(app.config_data.opacity, 0.15)
+            app.cycle_opacity()
+            self.assertAlmostEqual(app.config_data.opacity, 0.0)
+
+            # Pressing boss-key at 0% opacity restores last visible opacity so user isn't stuck
+            app.toggle_visibility()
+            _pump_tk(app, 0.05)
+            self.assertAlmostEqual(app.config_data.opacity, 0.15)
+
+            # Restore to 100% for subsequent screenshot checks
+            app.set_opacity(1.0)
             self.assertAlmostEqual(app.config_data.opacity, 1.0)
 
             # Real screen capture + SnippingOverlay -> auto-expands card and solves with Web Search

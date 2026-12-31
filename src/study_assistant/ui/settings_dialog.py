@@ -36,6 +36,10 @@ class SettingsDialog(tk.Toplevel):
         self.resizable(True, True)
         self.minsize(540, 610)
         self.attributes("-topmost", True)
+        try:
+            self.attributes("-alpha", 1.0)
+        except tk.TclError:
+            pass
         self.transient(parent)
 
         # Bound Tk variables
@@ -166,9 +170,9 @@ class SettingsDialog(tk.Toplevel):
             side=tk.LEFT
         )
 
-        # Opacity slider
+        # Opacity slider (0% - 100%)
         row += 1
-        ttk.Label(card, text="窗口透明度：", style="Muted.TLabel").grid(
+        ttk.Label(card, text="窗口不透明度：", style="Muted.TLabel").grid(
             row=row, column=0, sticky="w", pady=4, padx=(0, 8)
         )
         op_row = ttk.Frame(card, style="Panel.TFrame")
@@ -178,7 +182,7 @@ class SettingsDialog(tk.Toplevel):
         )
         scale = tk.Scale(
             op_row,
-            from_=55,
+            from_=0,
             to=100,
             orient=tk.HORIZONTAL,
             variable=self.opacity_var,

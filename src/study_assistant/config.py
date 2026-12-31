@@ -34,7 +34,7 @@ DEFAULT_SYSTEM_PROMPT = (
 
 VALID_EFFORTS = ("none", "low", "high", "max")
 VALID_IMAGE_DETAILS = ("auto", "low", "high", "original")
-OPACITY_PRESETS = (1.0, 0.88, 0.75)
+OPACITY_PRESETS = (1.0, 0.65, 0.35, 0.15, 0.0)
 
 
 def load_dotenv_file(dotenv_path: Path | None = None) -> dict[str, str]:
@@ -114,7 +114,7 @@ class AppConfig:
             opacity = float(self.opacity)
         except (TypeError, ValueError):
             opacity = DEFAULT_OPACITY
-        opacity = max(0.45, min(1.0, opacity))
+        opacity = max(0.0, min(1.0, opacity))
         return AppConfig(
             api_key=(self.api_key or "").strip(),
             base_url=base_url,

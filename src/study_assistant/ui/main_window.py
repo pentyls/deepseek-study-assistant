@@ -133,6 +133,9 @@ class StudyAssistantWindow(tk.Tk):
         # Window layout / drag / resize state
         self._expanded = False
         self._hidden_by_toggle = False
+        self._last_visible_opacity = (
+            self.config_data.opacity if self.config_data.opacity > 0.05 else 0.85
+        )
         self._card_width = DEFAULT_CARD_WIDTH
         self._card_height = DEFAULT_CARD_HEIGHT
         self._drag_offset_x = 0
@@ -570,7 +573,14 @@ class StudyAssistantWindow(tk.Tk):
         self.bind("<Control-o>", lambda _e: self.open_image_dialog())
         self.bind("<Control-O>", lambda _e: self.open_image_dialog())
         self.bind("<Control-Shift-S>", lambda _e: self.start_capture())
+        self.bind("<Control-MouseWheel>", self._on_ctrl_wheel)
+        self.bind("<Control-Button-4>", lambda _e: self.adjust_opacity(0.05))
+        self.bind("<Control-Button-5>", lambda _e: self.adjust_opacity(-0.05))
         self.bind("<Escape>", self._on_escape)
+
+    def _on_ctrl_wheel(self, event: tk.Event) -> None:
+        delta = 0.05 if getattr(event, "delta", 0) > 0 else -0.05
+        self.adjust_opacity(delta)
 
     def _on_escape(self, _event: tk.Event) -> None:
         if self._is_streaming:
@@ -637,9 +647,11 @@ class StudyAssistantWindow(tk.Tk):
         self.set_expanded(not self._expanded)
 
     def toggle_visibility(self) -> None:
-        """Boss-key quick show/hide for the entire floating window."""
-        if self._hidden_by_toggle:
+        """Boss-key quick show/hide; also restores visibility if opacity was set to 0%."""
+        if self._hidden_by_toggle or self.config_data.opacity <= 0.02:
             self._hidden_by_toggle = False
+            if self.config_data.opacity <= 0.02:
+                self.set_opacity(self._last_visible_opacity)
             self.deiconify()
             self.lift()
             self._apply_window_attributes()
@@ -647,8 +659,23 @@ class StudyAssistantWindow(tk.Tk):
             self._hidden_by_toggle = True
             self.withdraw()
 
+    def set_opacity(self, value: float) -> None:
+        """Set window opacity in [0.0, 1.0] (0% = fully transparent)."""
+        clamped = round(max(0.0, min(1.0, float(value))), 2)
+        if clamped > 0.05:
+            self._last_visible_opacity = clamped
+        self.config_data.opacity = clamped
+        self._apply_window_attributes()
+        self._refresh_toggle_pills()
+        self._persist_config_quietly()
+        self.status_var.set(f"不透明度：{int(round(clamped * 100))}%")
+
+    def adjust_opacity(self, delta: float) -> None:
+        """Adjust opacity incrementally (e.g. via Ctrl+MouseWheel)."""
+        self.set_opacity(self.config_data.opacity + delta)
+
     def cycle_opacity(self) -> None:
-        """Cycle window transparency through 100% -> 88% -> 75%."""
+        """Cycle window opacity through 100% -> 65% -> 35% -> 15% -> 0%."""
         current = self.config_data.opacity
         next_val = OPACITY_PRESETS[0]
         for idx, preset in enumerate(OPACITY_PRESETS):
@@ -658,11 +685,7 @@ class StudyAssistantWindow(tk.Tk):
         else:
             next_val = OPACITY_PRESETS[1]
 
-        self.config_data.opacity = next_val
-        self._apply_window_attributes()
-        self._refresh_toggle_pills()
-        self._persist_config_quietly()
-        self.status_var.set(f"透明度：{int(round(next_val * 100))}%")
+        self.set_opacity(next_val)
 
     def toggle_web_search(self) -> None:
         new_val = not self.web_search_var.get()

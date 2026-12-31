@@ -64,14 +64,14 @@ class TestConfig(unittest.TestCase):
             model="",
             thinking_effort="invalid-effort",
             image_detail="ultra-hd",
-            opacity=0.1,
+            opacity=-0.5,
             timeout_seconds=1.0,
         ).normalized()
         self.assertEqual(cfg.base_url, DEFAULT_BASE_URL)
         self.assertEqual(cfg.model, DEFAULT_MODEL)
         self.assertEqual(cfg.thinking_effort, "high")
         self.assertEqual(cfg.image_detail, "high")
-        self.assertEqual(cfg.opacity, 0.45)
+        self.assertEqual(cfg.opacity, 0.0)
         self.assertEqual(cfg.timeout_seconds, 10.0)
 
     def test_dotenv_fallback(self) -> None:

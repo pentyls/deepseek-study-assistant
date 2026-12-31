@@ -20,6 +20,7 @@ from PIL import Image
 
 from .capture import EncodedImage, encode_image_for_api
 from .config import AppConfig, DEFAULT_SYSTEM_PROMPT
+from .question_bank import build_bank_system_prompt
 
 RETRYABLE_STATUS_CODES = {408, 429, 500, 502, 503, 504}
 
@@ -242,12 +243,14 @@ class DeepSeekClient:
         """Construct the DeepSeek Vision Chat Completions request body."""
         prompt_text = (user_instruction or "").strip() or "请仔细识别截图中的题目或内容，并给出清晰、分步骤的详细解答。"
         system_prompt = self.config.system_prompt or DEFAULT_SYSTEM_PROMPT
+        bank_prompt = build_bank_system_prompt()
+        full_system_prompt = f"{system_prompt}\n\n{bank_prompt}" if bank_prompt else system_prompt
 
         payload: dict[str, Any] = {
             "model": self.config.model,
             "stream": stream,
             "messages": [
-                {"role": "system", "content": system_prompt},
+                {"role": "system", "content": full_system_prompt},
                 {
                     "role": "user",
                     "content": [

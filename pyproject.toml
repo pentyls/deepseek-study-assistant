@@ -26,3 +26,6 @@ study-assistant = "study_assistant.app:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+study_assistant = ["data/*.json"]

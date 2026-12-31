@@ -1,18 +1,22 @@
-"""Fullscreen frameless snipping overlay for interactive region capture."""
+"""Fullscreen frameless snipping overlay for interactive region capture.
+
+Displays the captured screen at 100% original brightness (no darkening or black
+dimming) with a high-contrast selection border and live pixel size badge.
+"""
 
 from __future__ import annotations
 
 import tkinter as tk
 from typing import Callable, Optional
 
-from PIL import Image, ImageEnhance, ImageTk
+from PIL import Image, ImageTk
 
 from ..capture import CaptureError, MIN_CROP_SIZE, ScreenSnapshot, crop_image
 from .theme import COLORS
 
 
 class SnippingOverlay(tk.Toplevel):
-    """Fullscreen dimmed overlay allowing the user to drag-select a screen region."""
+    """Fullscreen transparent-feel overlay allowing drag-selection without dimming."""
 
     def __init__(
         self,
@@ -35,7 +39,6 @@ class SnippingOverlay(tk.Toplevel):
         # Compute display geometry matching the captured virtual screen or Tk screen
         screen_w = self.winfo_screenwidth()
         screen_h = self.winfo_screenheight()
-        # Use snapshot virtual dimensions if they match Tk's screen or span multi-monitor
         disp_w = snapshot.width if snapshot.width >= screen_w else screen_w
         disp_h = snapshot.height if snapshot.height >= screen_h else screen_h
         self._disp_w = max(1, disp_w)
@@ -45,19 +48,17 @@ class SnippingOverlay(tk.Toplevel):
         self.overrideredirect(True)
         self.attributes("-topmost", True)
         self.geometry(f"{self._disp_w}x{self._disp_h}+{snapshot.left}+{snapshot.top}")
-        self.configure(bg="#000000", cursor="crosshair")
+        self.configure(cursor="crosshair")
 
-        # Resize display images to logical Tk dimensions if DPI differs from physical pixels
+        # Keep the screenshot at 100% original brightness (zero darkening)
         if (snapshot.image.width, snapshot.image.height) != (self._disp_w, self._disp_h):
-            self._bright_display = snapshot.image.resize(
+            self._screen_display = snapshot.image.resize(
                 (self._disp_w, self._disp_h), Image.Resampling.BILINEAR
             )
         else:
-            self._bright_display = snapshot.image
+            self._screen_display = snapshot.image
 
-        dimmed = ImageEnhance.Brightness(self._bright_display).enhance(0.45)
-        self._dim_photo = ImageTk.PhotoImage(dimmed)
-        self._region_photo: Optional[ImageTk.PhotoImage] = None
+        self._screen_photo = ImageTk.PhotoImage(self._screen_display)
 
         self.canvas = tk.Canvas(
             self,
@@ -65,34 +66,13 @@ class SnippingOverlay(tk.Toplevel):
             height=self._disp_h,
             highlightthickness=0,
             bd=0,
-            bg="#000000",
             cursor="crosshair",
         )
         self.canvas.pack(fill=tk.BOTH, expand=True)
-        self.canvas.create_image(0, 0, anchor=tk.NW, image=self._dim_photo)
-
-        # Top floating instruction pill
-        hint_text = "拖动鼠标框选题目区域 · 松开立即识别解答 · 按 Esc 或右键取消"
-        banner_x = self._disp_w // 2
-        self._hint_bg = self.canvas.create_rectangle(
-            banner_x - 245,
-            16,
-            banner_x + 245,
-            50,
-            fill="#0F172A",
-            outline=COLORS["cyan"],
-            width=1,
-        )
-        self._hint_label = self.canvas.create_text(
-            banner_x,
-            33,
-            text=hint_text,
-            fill="#F8FAFC",
-            font=(self._ui_font, 10, "bold"),
-        )
+        self.canvas.create_image(0, 0, anchor=tk.NW, image=self._screen_photo)
 
         # Selection graphics items (created lazily on drag)
-        self._region_item: Optional[int] = None
+        self._rect_outer: Optional[int] = None
         self._rect_item: Optional[int] = None
         self._badge_bg: Optional[int] = None
         self._badge_text: Optional[int] = None
@@ -105,6 +85,8 @@ class SnippingOverlay(tk.Toplevel):
         self.bind("<Escape>", lambda _e: self.cancel())
         self.protocol("WM_DELETE_WINDOW", self.cancel)
 
+        # Paint image before showing window to avoid any blank/black flash
+        self.update_idletasks()
         self.deiconify()
         self.lift()
         try:
@@ -137,24 +119,18 @@ class SnippingOverlay(tk.Toplevel):
         w = right - left
         h = bottom - top
 
-        # Show bright un-dimmed preview inside the selection rectangle
-        if w >= 2 and h >= 2:
-            sub = self._bright_display.crop((left, top, right, bottom))
-            self._region_photo = ImageTk.PhotoImage(sub)
-            if self._region_item is None:
-                self._region_item = self.canvas.create_image(
-                    left, top, anchor=tk.NW, image=self._region_photo
-                )
-            else:
-                self.canvas.coords(self._region_item, left, top)
-                self.canvas.itemconfigure(self._region_item, image=self._region_photo)
-
-        if self._rect_item is None:
+        # Double-contrast border (dark outer + cyan inner) stays crisp on both light and dark screens
+        if self._rect_outer is None:
+            self._rect_outer = self.canvas.create_rectangle(
+                left - 1, top - 1, right + 1, bottom + 1, outline="#0F172A", width=2
+            )
             self._rect_item = self.canvas.create_rectangle(
                 left, top, right, bottom, outline=COLORS["cyan"], width=2
             )
         else:
+            self.canvas.coords(self._rect_outer, left - 1, top - 1, right + 1, bottom + 1)
             self.canvas.coords(self._rect_item, left, top, right, bottom)
+            self.canvas.tag_raise(self._rect_outer)
             self.canvas.tag_raise(self._rect_item)
 
         # Dimension badge near top-left of selection
@@ -200,7 +176,6 @@ class SnippingOverlay(tk.Toplevel):
                 min_size=MIN_CROP_SIZE,
             )
         except CaptureError:
-            # Tiny accidental click -> treat as cancel so user isn't stuck
             self.cancel()
             return
 
